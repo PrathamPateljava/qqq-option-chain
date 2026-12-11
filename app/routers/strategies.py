@@ -19,6 +19,7 @@ from app.security import current_user
 router = APIRouter(prefix="/api/strategies", tags=["strategies"])
 
 MAX_PER_USER = 500
+MULT = 100  # US equity options: 100 shares per contract (same as the dashboard)
 SYMBOL_RE = re.compile(r"^\$?[A-Z][A-Z./]{0,9}$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -117,6 +118,7 @@ class StrategySummary(BaseModel):
     symbol: str
     leg_count: int
     open_legs: int
+    booked_pnl: float | None  # realised P&L in dollars; None until a leg is closed
     created_at: datetime
     updated_at: datetime
 
@@ -132,11 +134,27 @@ class StrategyOut(BaseModel):
     updated_at: datetime
 
 
+def booked_pnl(legs: list[dict]) -> float | None:
+    """Realised P&L of the closed legs, in dollars, matching the dashboard's Booked figure:
+    side x qty x 100 x (exit - entry), counting only legs ticked to be included.
+    None when no included leg has been closed yet."""
+    total, closed = 0.0, 0
+    for leg in legs:
+        if leg.get("exitPrice") is None or leg.get("include") is False:
+            continue
+        try:
+            total += leg["side"] * leg["qty"] * MULT * (float(leg["exitPrice"]) - float(leg["entry"]))
+        except (KeyError, TypeError, ValueError):  # stored legs are validated; skip anything odd
+            continue
+        closed += 1
+    return round(total, 2) if closed else None
+
+
 def _summary(s: Strategy) -> StrategySummary:
     legs = s.legs or []
     return StrategySummary(id=s.id, name=s.name, symbol=s.symbol, leg_count=len(legs),
                            open_legs=sum(1 for l in legs if l.get("exitPrice") is None),
-                           created_at=s.created_at, updated_at=s.updated_at)
+                           booked_pnl=booked_pnl(legs), created_at=s.created_at, updated_at=s.updated_at)
 
 
 def _out(s: Strategy) -> StrategyOut:

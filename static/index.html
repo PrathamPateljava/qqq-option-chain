@@ -245,6 +245,8 @@ dialog::backdrop { background: rgba(10, 20, 36, .45); }
 .strat-list td.name { max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .strat-list tr.current td.name::after { content: " (open)"; font-weight: 400; color: var(--muted); }
 .strat-list td.acts { white-space: nowrap; text-align: right; }
+.dlg .acts .list-total { margin-right: auto; }
+.list-total b { font-weight: 600; }
 
 @media (prefers-reduced-motion: reduce) { .just-added td { animation: none; } }
 @media (max-width: 1180px) {
@@ -469,11 +471,11 @@ dialog::backdrop { background: rgba(10, 20, 36, .45); }
     <p id="list-msg" hidden></p>
     <div class="strat-list" id="list-wrap" hidden>
       <table>
-        <thead><tr><th>Name</th><th>Symbol</th><th class="num">Legs</th><th>Updated</th><th><span class="vh">Actions</span></th></tr></thead>
+        <thead><tr><th>Name</th><th>Symbol</th><th class="num">Legs</th><th class="num" title="Realised P&amp;L of the closed legs, as saved">Booked</th><th>Updated</th><th><span class="vh">Actions</span></th></tr></thead>
         <tbody id="list-body"></tbody>
       </table>
     </div>
-    <div class="acts"><button type="button" data-close>Close</button></div>
+    <div class="acts"><p id="list-total" class="list-total" hidden></p><button type="button" data-close>Close</button></div>
   </div>
 </dialog>
 
@@ -1976,19 +1978,36 @@ async function deleteStrategy(id, name) {
   loadList();
 }
 
+// Booked = realised P&L of a strategy's closed legs as last saved (the server adds it up);
+// null until a leg has been closed.
+const bookedCell = (v) => (v == null
+  ? '<td class="num sub" title="No closed legs yet">–</td>'
+  : `<td class="num ${signCls(v)}" title="Realised P&amp;L of the closed legs">${money(v)}</td>`);
+
+function renderListTotal(rows) {
+  const booked = (rows || []).filter((r) => r.booked_pnl != null);
+  const total = booked.reduce((t, r) => t + r.booked_pnl, 0);
+  $('list-total').hidden = !booked.length;
+  $('list-total').innerHTML = booked.length
+    ? `Booked across ${booked.length} ${booked.length === 1 ? 'strategy' : 'strategies'}: <b class="${signCls(total)}">${money(total)}</b>`
+    : '';
+}
+
 async function loadList() {
   const msg = $('list-msg');
   let rows;
   try { rows = await withLogin(() => apiCall('GET', '/api/strategies')); }
-  catch (err) { msg.textContent = `Couldn't load your strategies: ${err.message}`; msg.hidden = false; $('list-wrap').hidden = true; return; }
+  catch (err) { msg.textContent = `Couldn't load your strategies: ${err.message}`; msg.hidden = false; $('list-wrap').hidden = true; renderListTotal(null); return; }
   if (!rows) return;
   msg.hidden = rows.length > 0;
   msg.textContent = 'No saved strategies yet. Build one from the option chain, then click Save.';
   $('list-wrap').hidden = !rows.length;
+  renderListTotal(rows);
   $('list-body').innerHTML = rows.map((r) => `<tr data-id="${esc(r.id)}" data-name="${esc(r.name)}" class="${r.id === state.strategy.id ? 'current' : ''}">
     <td class="name" title="${esc(r.name)}">${esc(r.name)}</td>
     <td>${esc(r.symbol)}</td>
     <td class="num">${r.open_legs}${r.open_legs !== r.leg_count ? ` <span class="sub">of ${r.leg_count}</span>` : ''}</td>
+    ${bookedCell(r.booked_pnl)}
     <td>${esc(when(Date.parse(r.updated_at)))}</td>
     <td class="acts"><button type="button" class="primary" data-act="open">Open</button>
       <button type="button" class="quiet" data-act="rename">Rename</button>
@@ -2001,6 +2020,7 @@ async function openList() {
   $('list-msg').textContent = 'Loading…';
   $('list-msg').hidden = false;
   $('list-wrap').hidden = true;
+  renderListTotal(null);
   $('list-dlg').showModal();
   loadList();
 }

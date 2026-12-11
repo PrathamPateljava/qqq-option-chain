@@ -118,6 +118,24 @@ def test_strategy_crud(client):
     assert client.get(f"/api/strategies/{s['id']}").status_code == 404
 
 
+def test_list_shows_booked_pnl(client):
+    signup(client)
+    closed_long = {**LEG, "id": "a", "side": 1, "qty": 1, "type": "C", "strike": 623, "entry": 20.79,
+                   "exitPrice": 20.43, "closedAt": "2026-12-10T15:00:00Z"}          # -$36
+    closed_short = {**LEG, "id": "b", "side": -1, "qty": 2, "entry": 17.97, "exitPrice": 15.0,
+                    "closedAt": "2026-12-10T15:00:00Z"}                               # +$594
+    unticked = {**LEG, "id": "c", "include": False, "side": 1, "entry": 1.0, "exitPrice": 2.0}  # not counted
+    still_open = {**LEG, "id": "d"}
+    client.post("/api/strategies", json={**BODY, "name": "Closed some", "legs": [closed_long, closed_short,
+                                                                                  unticked, still_open]},
+                headers=HDR)
+    client.post("/api/strategies", json={**BODY, "name": "All open"}, headers=HDR)
+    rows = {r["name"]: r for r in client.get("/api/strategies").json()}
+    assert rows["Closed some"]["booked_pnl"] == 558.0
+    assert rows["Closed some"]["open_legs"] == 1 and rows["Closed some"]["leg_count"] == 4
+    assert rows["All open"]["booked_pnl"] is None
+
+
 def test_strategy_validation(client):
     signup(client)
     bad_leg = {**LEG, "side": 2}
